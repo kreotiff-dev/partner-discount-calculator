@@ -1,182 +1,169 @@
-import tkinter as tk
+import logging
 from pathlib import Path
+import tkinter as tk
 from tkinter import ttk
 
+import psycopg2
+
 from partner_discount_service import get_all_partners_with_discounts
+from practice_data import PartnerNotFound, get_partner
+from practice_windows import (
+    BACKGROUND, FONT, TEXT, MaterialWindow, PartnerEditWindow, PartnerHistoryWindow, show_error,
+)
 
 
-BACKGROUND_COLOR = "#ffffff"
-CARD_COLOR = "#ffffff"
-BORDER_COLOR = "#909090"
-TEXT_COLOR = "#1f1f1f"
-BUTTON_COLOR = "#f5f5f5"
+BORDER = "#909090"
+SELECTED = "#3e6789"
 
 
-class PartnerListApplication(tk.Tk):
-    def __init__(self) -> None:
+class MainWindow(tk.Tk):
+    def __init__(self):
         super().__init__()
-        self.title("CRM: Список партнеров и скидок")
-        self.geometry("860x620")
-        self.minsize(700, 480)
-        self.configure(background=BACKGROUND_COLOR)
-        self.logo_image = tk.PhotoImage(file=self.get_resource_path("partner_logo.png"))
+        self.title("CRM: Реестр партнёров")
+        self.geometry("920x640")
+        self.minsize(720, 480)
+        self.configure(background=BACKGROUND)
+        self.logo_image = tk.PhotoImage(file=str(Path(__file__).parent / "resources" / "partner_logo.png"))
         self.logo_small = self.logo_image.subsample(14, 14)
         self.logo_icon = self.logo_image.subsample(32, 32)
         self.iconphoto(True, self.logo_icon)
-        self.create_header()
-        self.create_partner_area()
+        self.selected_id = None
+        self.cards = {}
+        self.partner_names = {}
+        self.search = tk.StringVar(self)
+        self.build_header()
+        self.build_cards()
         self.load_partners()
 
-    @staticmethod
-    def get_resource_path(filename: str) -> str:
-        return str(Path(__file__).parent / "resources" / filename)
-
-    def create_header(self) -> None:
-        header = tk.Frame(self, background=CARD_COLOR, padx=24, pady=16)
+    def build_header(self):
+        header = tk.Frame(self, background=BACKGROUND, padx=24, pady=15)
         header.pack(fill="x")
-        logo_label = tk.Label(header, image=self.logo_small, background=CARD_COLOR)
-        logo_label.pack(side="left")
-        title_frame = tk.Frame(header, background=CARD_COLOR)
-        title_frame.pack(side="left", padx=14)
-        title_label = tk.Label(
-            title_frame,
-            text="CRM: Список партнеров и скидок",
-            font=("Arial", 18, "bold"),
-            foreground=TEXT_COLOR,
-            background=CARD_COLOR,
-        )
-        title_label.pack(anchor="w")
-        subtitle_label = tk.Label(
-            title_frame,
-            text="Актуальные данные из базы данных",
-            font=("Arial", 10),
-            foreground="#5f5f5f",
-            background=CARD_COLOR,
-        )
-        subtitle_label.pack(anchor="w")
-        refresh_button = tk.Button(
-            header,
-            text="Обновить",
-            command=self.load_partners,
-            font=("Arial", 10),
-            foreground=TEXT_COLOR,
-            background=BUTTON_COLOR,
-            activebackground="#e8e8e8",
-            activeforeground=TEXT_COLOR,
-            borderwidth=1,
-            relief="solid",
-            padx=14,
-            pady=6,
-        )
-        refresh_button.pack(side="right")
+        tk.Label(header, image=self.logo_small, background=BACKGROUND).pack(side="left")
+        tk.Label(
+            header, text="CRM: Реестр партнёров", font=("Arial", 18, "bold"),
+            foreground=TEXT, background=BACKGROUND,
+        ).pack(side="left", padx=14)
+        ttk.Button(header, text="Расчёт материалов", command=lambda: MaterialWindow(self)).pack(side="right")
 
-    def create_partner_area(self) -> None:
-        container = tk.Frame(self, background=BACKGROUND_COLOR, padx=20, pady=20)
-        container.pack(fill="both", expand=True)
-        self.canvas = tk.Canvas(container, background=BACKGROUND_COLOR, highlightthickness=0)
-        scrollbar = ttk.Scrollbar(container, orient="vertical", command=self.canvas.yview)
-        self.cards_frame = tk.Frame(self.canvas, background=BACKGROUND_COLOR)
-        self.cards_frame.bind("<Configure>", self.update_scroll_region)
+        tools = tk.Frame(self, background=BACKGROUND, padx=24)
+        tools.pack(fill="x", pady=(0, 8))
+        ttk.Button(tools, text="Добавить партнёра", command=self.open_editor).pack(side="left")
+        self.edit_action = ttk.Button(tools, text="Редактировать", command=self.edit_selected)
+        self.edit_action.pack(side="left", padx=6)
+        self.history_action = ttk.Button(tools, text="История продаж", command=self.open_history)
+        self.history_action.pack(side="left")
+        ttk.Button(tools, text="Обновить", command=self.load_partners).pack(side="right", padx=(6, 0))
+        search = ttk.Entry(tools, textvariable=self.search, width=22)
+        search.pack(side="right")
+        search.bind("<Return>", lambda event: self.load_partners())
+        tk.Label(tools, text="Поиск по названию", background=BACKGROUND).pack(side="right", padx=6)
+        self.set_actions()
+
+    def build_cards(self):
+        area = tk.Frame(self, background=BACKGROUND, padx=20, pady=12)
+        area.pack(fill="both", expand=True)
+        self.canvas = tk.Canvas(area, background=BACKGROUND, highlightthickness=0)
+        scrollbar = ttk.Scrollbar(area, orient="vertical", command=self.canvas.yview)
+        self.cards_frame = tk.Frame(self.canvas, background=BACKGROUND)
         self.cards_window = self.canvas.create_window((0, 0), window=self.cards_frame, anchor="nw")
         self.canvas.configure(yscrollcommand=scrollbar.set)
-        self.canvas.bind("<Configure>", self.resize_cards_frame)
+        self.cards_frame.bind("<Configure>", lambda event: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>", lambda event: self.canvas.itemconfigure(self.cards_window, width=event.width))
         self.cards_frame.grid_columnconfigure(0, weight=1)
         self.canvas.pack(side="left", fill="both", expand=True)
         scrollbar.pack(side="right", fill="y")
 
-    def update_scroll_region(self, event: tk.Event) -> None:
-        self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+    def set_actions(self):
+        state = "normal" if self.selected_id is not None else "disabled"
+        self.edit_action.configure(state=state)
+        self.history_action.configure(state=state)
 
-    def resize_cards_frame(self, event: tk.Event) -> None:
-        self.canvas.itemconfigure(self.cards_window, width=event.width)
+    def set_selection(self, partner_id):
+        self.selected_id = partner_id if partner_id in self.cards else None
+        for key, card in self.cards.items():
+            color = SELECTED if key == self.selected_id else BORDER
+            card.configure(highlightbackground=color, highlightcolor=color)
+        self.set_actions()
 
-    def load_partners(self) -> None:
+    def load_partners(self, selected_id=None):
+        try:
+            partners = get_all_partners_with_discounts(search=self.search.get())
+        except psycopg2.Error as error:
+            show_error(self, "Не удалось загрузить партнёров. Проверьте соединение с БД и нажмите «Обновить».", error)
+            return
+        previous = self.selected_id if selected_id is None else selected_id
+        scroll = self.canvas.yview()[0]
         for widget in self.cards_frame.winfo_children():
             widget.destroy()
-        try:
-            partners = get_all_partners_with_discounts()
-        except Exception as error:
-            self.show_message(f"Не удалось загрузить данные: {error}")
-            return
+        self.cards.clear()
+        self.partner_names.clear()
+        for row, partner in enumerate(partners):
+            self.create_card(partner, row)
         if not partners:
-            self.show_message("Партнёры не найдены.")
-            return
-        for index, partner in enumerate(partners):
-            self.create_partner_card(partner, index)
+            tk.Label(self.cards_frame, text="Партнёры не найдены.", background=BACKGROUND).grid(pady=25)
+        self.update_idletasks()
+        self.canvas.yview_moveto(scroll)
+        self.set_selection(previous)
 
-    def show_message(self, message: str) -> None:
-        message_label = tk.Label(
-            self.cards_frame,
-            text=message,
-            font=("Arial", 12),
-            foreground=TEXT_COLOR,
-            background=BACKGROUND_COLOR,
-        )
-        message_label.grid(row=0, column=0, pady=30)
-
-    def create_partner_card(self, partner: dict[str, object], row: int) -> None:
+    def create_card(self, partner, row):
         card = tk.Frame(
-            self.cards_frame,
-            background=CARD_COLOR,
-            highlightbackground=BORDER_COLOR,
-            highlightthickness=1,
-            padx=24,
-            pady=16,
+            self.cards_frame, background=BACKGROUND, highlightbackground=BORDER,
+            highlightthickness=1, padx=23, pady=14, takefocus=True,
         )
-        card.grid(row=row, column=0, sticky="ew", padx=20, pady=8)
-        information = tk.Frame(card, background=CARD_COLOR)
-        information.pack(side="left", fill="x", expand=True)
-        partner_title = self.format_partner_title(str(partner["partner_name"]))
-        name_label = tk.Label(
-            information,
-            text=partner_title,
-            font=("Arial", 12),
-            foreground=TEXT_COLOR,
-            background=CARD_COLOR,
-        )
-        name_label.pack(anchor="w")
-        director_label = tk.Label(
-            information,
-            text="Директор",
-            font=("Arial", 10),
-            foreground=TEXT_COLOR,
-            background=CARD_COLOR,
-        )
-        director_label.pack(anchor="w", pady=(4, 0))
-        phone_label = tk.Label(
-            information,
-            text=f"Телефон: {partner['phone']}",
-            font=("Arial", 10),
-            foreground=TEXT_COLOR,
-            background=CARD_COLOR,
-        )
-        phone_label.pack(anchor="w")
-        rating_value = "не указан" if partner["rating"] is None else f"{partner['rating']:g}"
-        rating_label = tk.Label(
-            information,
-            text=f"Рейтинг: {rating_value}",
-            font=("Arial", 10),
-            foreground=TEXT_COLOR,
-            background=CARD_COLOR,
-        )
-        rating_label.pack(anchor="w")
-        discount_label = tk.Label(
-            card,
-            text=f"{partner['discount_percent']}%",
-            font=("Arial", 12),
-            foreground=TEXT_COLOR,
-            background=CARD_COLOR,
-        )
-        discount_label.pack(side="right", padx=10)
+        card.grid(row=row, column=0, sticky="ew", padx=18, pady=7)
+        data = tk.Frame(card, background=BACKGROUND)
+        data.pack(side="left", fill="x", expand=True)
+        partner_id = partner["partner_id"]
+        self.cards[partner_id] = card
+        self.partner_names[partner_id] = str(partner["partner_name"])
+        name = self.partner_names[partner_id]
+        kind = str(partner["partner_type"])
+        display_name = name.removeprefix(kind + " ")
+        display = f"{kind} | {display_name}"
+        rating = partner["rating"]
+        director = partner["director"] or "не указан"
+        captions = [
+            display, f"Директор: {director}", f"Телефон: {partner['phone']}",
+            f"Рейтинг: {rating if rating is not None else 'не указан'}",
+        ]
+        widgets = [card, data]
+        for i, caption in enumerate(captions):
+            label = tk.Label(data, text=caption, font=("Arial", 12) if i == 0 else FONT, background=BACKGROUND, foreground=TEXT)
+            label.pack(anchor="w")
+            widgets.append(label)
+        discount = tk.Label(card, text=f"{partner['discount_percent']}%", font=("Arial", 12), background=BACKGROUND, foreground=TEXT)
+        discount.pack(side="right", padx=10)
+        widgets.append(discount)
+        for widget in widgets:
+            widget.bind("<Button-1>", lambda event, key=partner_id: self.set_selection(key))
+            widget.bind("<Double-1>", lambda event, key=partner_id: self.open_editor(key))
+        card.bind("<FocusIn>", lambda event, key=partner_id: self.set_selection(key))
+        card.bind("<Return>", lambda event, key=partner_id: self.open_editor(key))
 
-    @staticmethod
-    def format_partner_title(partner_name: str) -> str:
-        name_parts = partner_name.split(" ", 1)
-        if len(name_parts) == 1:
-            return f"Партнёр | {partner_name}"
-        return f"{name_parts[0]} | {name_parts[1]}"
+    def edit_selected(self):
+        if self.selected_id is not None:
+            self.open_editor(self.selected_id)
+
+    def open_editor(self, partner_id=None):
+        try:
+            initial = {} if partner_id is None else get_partner(partner_id)
+        except PartnerNotFound as error:
+            show_error(self, "Запись больше недоступна. Обновите список.", error)
+            return
+        except psycopg2.Error as error:
+            show_error(self, "Карточка недоступна. Проверьте соединение с БД и повторите.", error)
+            return
+        window = PartnerEditWindow(self, partner_id, initial, self.load_partners)
+        window.grab_set()
+
+    def open_history(self):
+        if self.selected_id is not None:
+            PartnerHistoryWindow(self, self.selected_id, self.partner_names[self.selected_id])
+
+
+PartnerListApplication = MainWindow
 
 
 if __name__ == "__main__":
-    application = PartnerListApplication()
-    application.mainloop()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    MainWindow().mainloop()

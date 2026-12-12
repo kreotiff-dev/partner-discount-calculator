@@ -11,4 +11,5 @@ def get_connection() -> connection:
         dbname=os.getenv("PGDATABASE", "hexlet"),
         user=os.getenv("PGUSER", "postgres"),
         password=os.getenv("PGPASSWORD"),
+        connect_timeout=4,
     )

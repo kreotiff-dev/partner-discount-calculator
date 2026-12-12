@@ -25,11 +25,14 @@ select
     p.email,
     p.phone,
     p.rating,
-    coalesce(sum(di.quantity), 0) as total_quantity
+    coalesce(sum(di.quantity), 0) as total_quantity,
+    p.partner_type,
+    p.director
 from partners p
 left join deliveries d on d.partner_id = p.partner_id
 left join delivery_items di on di.delivery_id = d.delivery_id
-group by p.partner_id, p.partner_name, p.email, p.phone, p.rating
+where strpos(lower(p.partner_name), lower(%s)) > 0
+group by p.partner_id, p.partner_name, p.email, p.phone, p.rating, p.partner_type, p.director
 order by p.partner_name;
 """
 
@@ -60,12 +63,14 @@ def get_partner_with_discount(
 
 def get_all_partners_with_discounts(
     database_connection: connection | None = None,
+    *,
+    search: str = "",
 ) -> list[dict[str, Any]]:
     owns_connection = database_connection is None
     active_connection = database_connection or get_connection()
     try:
         with active_connection.cursor() as cursor:
-            cursor.execute(ALL_PARTNERS_TOTAL_QUANTITY_QUERY)
+            cursor.execute(ALL_PARTNERS_TOTAL_QUANTITY_QUERY, (search.strip(),))
             rows = cursor.fetchall()
     finally:
         if owns_connection:
@@ -79,6 +84,8 @@ def get_all_partners_with_discounts(
             "rating": row[4],
             "total_quantity": int(row[5]),
             "discount_percent": calculate_partner_discount(int(row[5])),
+            "partner_type": row[6],
+            "director": row[7],
         }
         for row in rows
     ]
