@@ -54,6 +54,7 @@ class PartnerDiscountServiceTests(unittest.TestCase):
     def test_query_uses_sum_and_left_join(self) -> None:
         normalized_query = PARTNER_TOTAL_QUANTITY_QUERY.lower()
 
-        self.assertIn("sum(di.quantity)", normalized_query)
-        self.assertIn("left join deliveries", normalized_query)
-        self.assertIn("left join delivery_items", normalized_query)
+        self.assertIn("sum(sales.quantity)", normalized_query)
+        self.assertIn("with sales_history as", normalized_query)
+        self.assertIn("join delivery_items", normalized_query)
+        self.assertIn("left join sales_history", normalized_query)

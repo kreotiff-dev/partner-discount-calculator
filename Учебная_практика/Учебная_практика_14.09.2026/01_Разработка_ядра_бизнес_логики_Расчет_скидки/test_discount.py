@@ -18,3 +18,6 @@ class CalculatePartnerDiscountTests(unittest.TestCase):
 
     def test_discount_is_fifteen_at_third_threshold(self) -> None:
         self.assertEqual(calculate_partner_discount(300_000), 15)
+
+    def test_discount_is_ten_just_below_third_threshold(self) -> None:
+        self.assertEqual(calculate_partner_discount(299_999), 10)

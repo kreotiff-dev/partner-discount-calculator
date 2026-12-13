@@ -1,4 +1,4 @@
-# Partner discount calculator
+# Расчёт скидки партнёра
 
 Функция `calculate_partner_discount(total_quantity)` возвращает персональную скидку партнёра в процентах по суммарному объёму купленной продукции.
 
@@ -9,7 +9,11 @@
 | От 50 000 до 299 999 | 10% |
 | 300 000 и больше | 15% |
 
-## Запуск тестов
+[Условие задания в LMS](https://mdl.hexly.ru/mod/assign/view.php?id=68798)
+
+## Проверка
+
+В [discount.py](discount.py) находится функция расчёта, а в [test_discount.py](test_discount.py) проверяются все ветви и границы переходов между ставками.
 
 ```bash
 python -m unittest -v

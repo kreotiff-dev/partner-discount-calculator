@@ -7,13 +7,17 @@ from discount import calculate_partner_discount
 
 
 PARTNER_TOTAL_QUANTITY_QUERY = """
+with sales_history as (
+    select d.partner_id, di.quantity
+    from deliveries d
+    join delivery_items di on di.delivery_id = d.delivery_id
+)
 select
     p.partner_id,
     p.partner_name,
-    coalesce(sum(di.quantity), 0) as total_quantity
+    coalesce(sum(sales.quantity), 0) as total_quantity
 from partners p
-left join deliveries d on d.partner_id = p.partner_id
-left join delivery_items di on di.delivery_id = d.delivery_id
+left join sales_history sales on sales.partner_id = p.partner_id
 where p.partner_id = %s
 group by p.partner_id, p.partner_name;
 """
